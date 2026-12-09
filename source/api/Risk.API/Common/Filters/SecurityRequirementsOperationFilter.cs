@@ -40,7 +40,7 @@ namespace Risk.API.Common.Filters
         {
             var securityRequirement = new OpenApiSecurityRequirement();
 
-            var content = new Dictionary<string, OpenApiMediaType>
+            var content = new Dictionary<string, IOpenApiMediaType>
             {
                 [MediaTypeNames.Text.Plain] = new OpenApiMediaType
                 {

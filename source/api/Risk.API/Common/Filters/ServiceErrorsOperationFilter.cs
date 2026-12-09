@@ -36,7 +36,7 @@ namespace Risk.API.Common.Filters
     {
         public void Apply(OpenApiOperation operation, OperationFilterContext context)
         {
-            var content = new Dictionary<string, OpenApiMediaType>
+            var content = new Dictionary<string, IOpenApiMediaType>
             {
                 [MediaTypeNames.Application.Json] = new OpenApiMediaType
                 {
