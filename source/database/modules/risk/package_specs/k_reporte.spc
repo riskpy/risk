@@ -64,6 +64,9 @@ create or replace package k_reporte is
                             i_aplicaciones_permitidas        in t_operaciones.aplicaciones_permitidas%type default null,
                             i_consulta_sql                   in t_reportes.consulta_sql%type default null);
 
+  -- Limpia el cache y libera las plantillas SQL de la sesion actual.
+  procedure p_limpiar_cache;
+
   procedure p_limpiar_historial;
 
   function f_tipo_reporte(i_id_reporte in number) return varchar2;
@@ -142,4 +145,3 @@ create or replace package k_reporte is
 
 end;
 /
-

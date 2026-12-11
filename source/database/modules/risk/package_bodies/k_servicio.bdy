@@ -1,5 +1,78 @@
 create or replace package body k_servicio is
 
+  type ry_configuracion is record(
+    tipo         t_servicios.tipo%type,
+    consulta_sql t_servicios.consulta_sql%type);
+  type y_cache_configuraciones is table of ry_configuracion index by varchar2(100);
+
+  -- Solo configuracion; no almacena estadisticas, activacion ni permisos.
+  vg_cache_configuraciones y_cache_configuraciones;
+
+  procedure p_limpiar_cache is
+    l_clave varchar2(100);
+  begin
+    l_clave := vg_cache_configuraciones.first;
+    while l_clave is not null loop
+      if dbms_lob.istemporary(vg_cache_configuraciones(l_clave).consulta_sql) = 1 then
+        dbms_lob.freetemporary(vg_cache_configuraciones(l_clave).consulta_sql);
+      end if;
+      l_clave := vg_cache_configuraciones.next(l_clave);
+    end loop;
+    vg_cache_configuraciones.delete;
+  end;
+
+  function fl_obtener_configuracion(i_id_servicio in number)
+    return ry_configuracion is
+    l_clave         varchar2(100);
+    l_id_servicio   t_servicios.id_servicio%type;
+    l_configuracion ry_configuracion;
+    l_consulta_sql  clob;
+  begin
+    if i_id_servicio is null then
+      raise no_data_found;
+    end if;
+    l_clave := to_char(i_id_servicio,
+                       'TM9',
+                       q'[NLS_NUMERIC_CHARACTERS='.,']');
+    if vg_cache_configuraciones.exists(l_clave) then
+      -- La existencia del servicio y la activacion se verifican en cada llamada.
+      select s.id_servicio
+        into l_id_servicio
+        from t_servicios s, t_operaciones o
+       where o.id_operacion = s.id_servicio
+         and o.activo = 'S'
+         and s.id_servicio = i_id_servicio;
+      return vg_cache_configuraciones(l_clave);
+    end if;
+  
+    select s.tipo, s.consulta_sql
+      into l_configuracion.tipo, l_consulta_sql
+      from t_servicios s, t_operaciones o
+     where o.id_operacion = s.id_servicio
+       and o.activo = 'S'
+       and s.id_servicio = i_id_servicio;
+  
+    -- Conserva una copia propia, no el localizador persistente de la tabla.
+    if l_consulta_sql is not null then
+      dbms_lob.createtemporary(l_configuracion.consulta_sql,
+                               true,
+                               dbms_lob.session);
+      if dbms_lob.getlength(l_consulta_sql) > 0 then
+        dbms_lob.copy(l_configuracion.consulta_sql,
+                      l_consulta_sql,
+                      dbms_lob.getlength(l_consulta_sql));
+      end if;
+    end if;
+    vg_cache_configuraciones(l_clave) := l_configuracion;
+    return l_configuracion;
+  exception
+    when others then
+      if dbms_lob.istemporary(l_configuracion.consulta_sql) = 1 then
+        dbms_lob.freetemporary(l_configuracion.consulta_sql);
+      end if;
+      raise;
+  end;
+
   procedure lp_registrar_ejecucion(i_id_servicio in number) is
     pragma autonomous_transaction;
     l_id_servicio t_servicios.id_servicio%type;
@@ -107,16 +180,10 @@ create or replace package body k_servicio is
   end;
 
   function f_tipo_servicio(i_id_servicio in number) return varchar2 is
-    l_tipo t_servicios.tipo%type;
+    l_configuracion ry_configuracion;
   begin
-    select s.tipo
-      into l_tipo
-      from t_servicios s, t_operaciones o
-     where o.id_operacion = s.id_servicio
-       and o.activo = 'S'
-       and s.id_servicio = i_id_servicio;
-  
-    return l_tipo;
+    l_configuracion := fl_obtener_configuracion(i_id_servicio);
+    return l_configuracion.tipo;
   exception
     when others then
       return null;
@@ -265,8 +332,7 @@ create or replace package body k_servicio is
     l_elementos y_objetos;
     l_elemento  y_dato := new y_dato();
   
-    l_nombre_servicio   t_operaciones.nombre%type;
-    l_dominio_servicio  t_operaciones.dominio%type;
+    l_configuracion     ry_configuracion;
     l_consulta_sql      t_servicios.consulta_sql%type;
     l_consulta_final    clob;
     l_filtros_resultado clob;
@@ -277,12 +343,8 @@ create or replace package body k_servicio is
   
     l_rsp.lugar := 'Buscando datos del servicio';
     begin
-      select upper(o.nombre), upper(o.dominio), s.consulta_sql
-        into l_nombre_servicio, l_dominio_servicio, l_consulta_sql
-        from t_servicios s, t_operaciones o
-       where o.id_operacion = s.id_servicio
-         and o.activo = 'S'
-         and s.id_servicio = i_id_servicio;
+      l_configuracion := fl_obtener_configuracion(i_id_servicio);
+      l_consulta_sql  := l_configuracion.consulta_sql;
     exception
       when no_data_found then
         k_operacion.p_respuesta_error(l_rsp,
@@ -453,7 +515,8 @@ create or replace package body k_servicio is
     l_rsp                 y_respuesta;
     l_prms                y_parametros;
     l_ctx                 y_parametros;
-    l_nombre_servicio     t_operaciones.nombre%type;
+    l_configuracion       ry_configuracion;
+    l_operacion           k_operacion.ry_configuracion;
     l_tipo_implementacion t_operaciones.tipo_implementacion%type;
     l_tipo_servicio       t_servicios.tipo%type;
     l_consulta_sql        t_servicios.consulta_sql%type;
@@ -464,15 +527,11 @@ create or replace package body k_servicio is
   
     l_rsp.lugar := 'Buscando datos del servicio';
     begin
-      select upper(o.nombre), o.tipo_implementacion, s.tipo, s.consulta_sql
-        into l_nombre_servicio,
-             l_tipo_implementacion,
-             l_tipo_servicio,
-             l_consulta_sql
-        from t_servicios s, t_operaciones o
-       where o.id_operacion = s.id_servicio
-         and o.activo = 'S'
-         and s.id_servicio = i_id_servicio;
+      l_configuracion       := fl_obtener_configuracion(i_id_servicio);
+      l_operacion           := k_operacion.f_configuracion(i_id_servicio);
+      l_tipo_implementacion := l_operacion.tipo_implementacion;
+      l_tipo_servicio       := l_configuracion.tipo;
+      l_consulta_sql        := l_configuracion.consulta_sql;
     exception
       when no_data_found then
         k_operacion.p_respuesta_error(l_rsp,

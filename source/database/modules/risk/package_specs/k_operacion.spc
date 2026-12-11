@@ -121,6 +121,20 @@ create or replace package k_operacion is
   procedure p_definir_parametros(i_id_operacion in number,
                                  i_contexto     in y_parametros);
 
+  -- Configuracion de implementacion; excluye activacion, permisos y nivel de log.
+  type ry_configuracion is record(
+    tipo                           t_operaciones.tipo%type,
+    nombre                         t_operaciones.nombre%type,
+    dominio                        t_operaciones.dominio%type,
+    version_actual                 t_operaciones.version_actual%type,
+    tipo_implementacion            t_operaciones.tipo_implementacion%type,
+    nombre_programa_implementacion t_operaciones.nombre_programa_implementacion%type);
+
+  function f_configuracion(i_id_operacion in number) return ry_configuracion;
+
+  -- Limpia el cache de configuracion de la sesion actual.
+  procedure p_limpiar_cache;
+
   function f_operacion(i_id_operacion in number) return t_operaciones%rowtype;
 
   function f_id_operacion(i_tipo    in varchar2,

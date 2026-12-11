@@ -48,6 +48,9 @@ create or replace package k_servicio is
                              i_aplicaciones_permitidas        in t_operaciones.aplicaciones_permitidas%type default null,
                              i_consulta_sql                   in t_servicios.consulta_sql%type default null);
 
+  -- Limpia el cache y libera las plantillas SQL de la sesion actual.
+  procedure p_limpiar_cache;
+
   procedure p_limpiar_historial;
 
   function f_tipo_servicio(i_id_servicio in number) return varchar2;

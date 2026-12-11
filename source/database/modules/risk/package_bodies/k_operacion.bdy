@@ -3,6 +3,44 @@ create or replace package body k_operacion is
   g_expresion_regular t_parametros.valor%type := nvl(k_util.f_valor_parametro('EXPRESION_REGULAR_PARAMETRO_DINAMICO'),
                                                      q'[:[A-Za-z_][A-Za-z0-9_]*(?=(?:[^']|'[^']*')*$)]');
 
+  type y_cache_configuraciones is table of ry_configuracion index by varchar2(100);
+
+  -- Cache en memoria por sesion, cargado al primer uso de cada operacion.
+  vg_cache_configuraciones y_cache_configuraciones;
+
+  procedure p_limpiar_cache is
+  begin
+    vg_cache_configuraciones.delete;
+  end;
+
+  function f_configuracion(i_id_operacion in number) return ry_configuracion is
+    l_clave         varchar2(100);
+    l_configuracion ry_configuracion;
+  begin
+    if i_id_operacion is null then
+      raise no_data_found;
+    end if;
+    l_clave := to_char(i_id_operacion,
+                       'TM9',
+                       q'[NLS_NUMERIC_CHARACTERS='.,']');
+    if vg_cache_configuraciones.exists(l_clave) then
+      return vg_cache_configuraciones(l_clave);
+    end if;
+  
+    select o.tipo,
+           o.nombre,
+           o.dominio,
+           o.version_actual,
+           o.tipo_implementacion,
+           o.nombre_programa_implementacion
+      into l_configuracion
+      from t_operaciones o
+     where o.id_operacion = i_id_operacion;
+  
+    vg_cache_configuraciones(l_clave) := l_configuracion;
+    return l_configuracion;
+  end;
+
   procedure p_crear_parametro(i_id_operacion     in t_operacion_parametros.id_operacion %type,
                               i_nombre           in t_operacion_parametros.nombre%type,
                               i_tipo_dato        in t_operacion_parametros.tipo_dato%type,
@@ -194,7 +232,9 @@ create or replace package body k_operacion is
       if abs(i_error_number) = 1 or i_error_stack like '%ORA-00001%' then
         -- https://docs.oracle.com/en/error-help/db/ora-00001/
         l_codigo_error := c_error_clave_duplicada;
-      elsif abs(i_error_number) = 54 or i_error_stack like '%ORA-00054%' then
+      elsif abs(i_error_number) in (54, 30006) or
+            i_error_stack like '%ORA-00054%' or
+            i_error_stack like '%ORA-30006%' then
         -- https://docs.oracle.com/en/error-help/db/ora-00054/
         l_codigo_error := c_error_registro_bloqueado;
       else
@@ -232,21 +272,17 @@ create or replace package body k_operacion is
     l_device_iid      number;
   begin
     declare
-      l_nombre_operacion  t_operaciones.nombre%type;
-      l_dominio_operacion t_operaciones.dominio%type;
+      l_configuracion ry_configuracion;
     begin
       if i_id_operacion is not null then
-        select upper(o.nombre), o.dominio
-          into l_nombre_operacion, l_dominio_operacion
-          from t_operaciones o
-         where o.id_operacion = i_id_operacion;
+        l_configuracion := f_configuracion(i_id_operacion);
       
         k_sistema.p_definir_parametro_number(k_sistema.c_id_operacion,
                                              i_id_operacion);
         k_sistema.p_definir_parametro_string(k_sistema.c_nombre_operacion,
-                                             l_nombre_operacion);
+                                             upper(l_configuracion.nombre));
         k_sistema.p_definir_parametro_string(k_sistema.c_dominio_operacion,
-                                             l_dominio_operacion);
+                                             l_configuracion.dominio);
       end if;
     exception
       when others then
@@ -471,6 +507,7 @@ create or replace package body k_operacion is
   function f_nombre_programa(i_id_operacion in number,
                              i_version      in varchar2 default null)
     return varchar2 is
+    l_configuracion                  ry_configuracion;
     l_nombre_programa                varchar2(4000);
     l_tipo_operacion                 t_operaciones.tipo%type;
     l_nombre_operacion               t_operaciones.nombre%type;
@@ -481,20 +518,14 @@ create or replace package body k_operacion is
   begin
   
     begin
-      select o.tipo,
-             upper(o.nombre),
-             upper(o.dominio),
-             o.version_actual,
-             nvl(o.tipo_implementacion, c_tipo_implementacion_paquete),
-             o.nombre_programa_implementacion
-        into l_tipo_operacion,
-             l_nombre_operacion,
-             l_dominio_operacion,
-             l_version_actual,
-             l_tipo_implementacion,
-             l_nombre_programa_implementacion
-        from t_operaciones o
-       where o.id_operacion = i_id_operacion;
+      l_configuracion                  := f_configuracion(i_id_operacion);
+      l_tipo_operacion                 := l_configuracion.tipo;
+      l_nombre_operacion               := upper(l_configuracion.nombre);
+      l_dominio_operacion              := upper(l_configuracion.dominio);
+      l_version_actual                 := l_configuracion.version_actual;
+      l_tipo_implementacion            := nvl(l_configuracion.tipo_implementacion,
+                                              c_tipo_implementacion_paquete);
+      l_nombre_programa_implementacion := l_configuracion.nombre_programa_implementacion;
     exception
       when no_data_found then
         raise_application_error(-20000, 'Operación inexistente');
